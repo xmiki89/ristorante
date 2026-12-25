@@ -1,0 +1,61 @@
+name: Pubblica Tavola per Android
+on:
+  push:
+    branches: [main]
+    paths: ['Tavola.apk']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  pubblica:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verifica versione e firma Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify Tavola.apk
+          "$tools/aapt2" dump badging Tavola.apk > manifest.txt
+          grep -F "package: name='it.tavola.ristorante'" manifest.txt
+          version=$(awk -F'"' '/^const VERSION = / {print $2}' Tavola.gd)
+          [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          grep -F "versionName='$version'" manifest.txt
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Crea archivio del progetto Godot
+        run: |
+          mkdir -p Tavola/ristorante
+          cp Tavola.gd Tavola.gd.uid Tavola.tscn tavola.png pizza.png Tavola/ristorante/
+          cat > Tavola/project.godot <<'GODOT'
+          config_version=5
+
+          [application]
+          config/name="Ristorante"
+          run/main_scene="res://ristorante/Tavola.tscn"
+          config/features=PackedStringArray("4.8", "Mobile")
+          config/icon="res://ristorante/pizza.png"
+
+          [display]
+          window/size/viewport_width=1280
+          window/size/viewport_height=720
+          window/stretch/mode="canvas_items"
+          window/stretch/aspect="expand"
+
+          [rendering]
+          renderer/rendering_method="mobile"
+          renderer/rendering_method.mobile="mobile"
+          textures/vram_compression/import_etc2_astc=true
+          GODOT
+          zip -qr Tavola-Godot.zip Tavola
+      - name: Pubblica APK e progetto
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" Tavola.apk Tavola-Godot.zip \
+            --target "$GITHUB_SHA" --title "Tavola! v$VERSION" \
+            --notes "Gioco Android in italiano. Scarica l'APK per giocare o l'archivio Godot per modificare il progetto."
